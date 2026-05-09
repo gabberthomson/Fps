@@ -1,0 +1,153 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Mobile City FPS</title>
+<style>
+body{margin:0;overflow:hidden;background:#000;touch-action:none;font-family:Arial}
+#ui{position:fixed;top:10px;left:10px;color:white;z-index:2;background:#0008;padding:8px;border-radius:8px}
+#crosshair{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:white;font-size:28px;z-index:2}
+#joy{position:fixed;left:28px;bottom:28px;width:120px;height:120px;border:2px solid #fff8;border-radius:50%;z-index:3}
+#stick{position:absolute;left:40px;top:40px;width:40px;height:40px;background:#fff8;border-radius:50%}
+#fire{position:fixed;right:28px;bottom:38px;width:95px;height:95px;border-radius:50%;border:2px solid #fff;background:#f008;color:white;font-weight:bold;z-index:3}
+</style>
+</head>
+<body>
+<div id="ui">Trascina a destra per mirare<br>Score: <span id="score">0</span></div>
+<div id="crosshair">+</div>
+<div id="joy"><div id="stick"></div></div>
+<button id="fire">FIRE</button>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.164.1/build/three.module.js";
+
+let score=0,yaw=0,pitch=0,moveX=0,moveY=0,lookId=null,lastX=0,lastY=0;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87ceeb);
+scene.fog=new THREE.Fog(0x87ceeb,40,180);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1000);
+camera.position.set(0,2,10);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,1.2));
+const sun=new THREE.DirectionalLight(0xffffff,1);
+sun.position.set(20,50,10);
+scene.add(sun);
+
+const floor=new THREE.Mesh(
+  new THREE.PlaneGeometry(400,400),
+  new THREE.MeshStandardMaterial({color:0x333333})
+);
+floor.rotation.x=-Math.PI/2;
+scene.add(floor);
+
+const roadMat=new THREE.MeshStandardMaterial({color:0x111111});
+for(let i=-4;i<=4;i++){
+  let r1=new THREE.Mesh(new THREE.BoxGeometry(400,.03,8),roadMat);
+  r1.position.set(0,.02,i*35); scene.add(r1);
+  let r2=new THREE.Mesh(new THREE.BoxGeometry(8,.03,400),roadMat);
+  r2.position.set(i*35,.03,0); scene.add(r2);
+}
+
+const mats=[0x888888,0x555577,0x775555].map(c=>new THREE.MeshStandardMaterial({color:c}));
+for(let x=-150;x<=150;x+=25)for(let z=-150;z<=150;z+=25){
+  if(Math.abs(x%35)<8||Math.abs(z%35)<8)continue;
+  const h=10+Math.random()*45;
+  const b=new THREE.Mesh(new THREE.BoxGeometry(14,h,14),mats[Math.floor(Math.random()*mats.length)]);
+  b.position.set(x,h/2,z); scene.add(b);
+}
+
+const targets=[],targetMat=new THREE.MeshStandardMaterial({color:0xff3333});
+function spawnTarget(){
+  const t=new THREE.Mesh(new THREE.SphereGeometry(1.5,24,24),targetMat);
+  t.position.set(THREE.MathUtils.randFloatSpread(120),2,THREE.MathUtils.randFloatSpread(120));
+  scene.add(t); targets.push(t);
+}
+for(let i=0;i<12;i++)spawnTarget();
+
+const joy=document.getElementById("joy"),stick=document.getElementById("stick");
+joy.addEventListener("touchmove",e=>{
+  const t=e.touches[0],r=joy.getBoundingClientRect();
+  let dx=t.clientX-(r.left+60),dy=t.clientY-(r.top+60);
+  const d=Math.hypot(dx,dy),m=Math.min(d,50);
+  if(d>0){dx=dx/d*m;dy=dy/d*m}
+  stick.style.left=40+dx+"px"; stick.style.top=40+dy+"px";
+  moveX=dx/50; moveY=-dy/50;
+  e.preventDefault();
+},{passive:false});
+joy.addEventListener("touchend",()=>{
+  moveX=moveY=0; stick.style.left="40px"; stick.style.top="40px";
+});
+
+document.body.addEventListener("touchstart",e=>{
+  for(const t of e.changedTouches){
+    if(t.clientX>innerWidth/2 && !t.target.closest("#fire")){
+      lookId=t.identifier; lastX=t.clientX; lastY=t.clientY;
+    }
+  }
+},{passive:false});
+
+document.body.addEventListener("touchmove",e=>{
+  for(const t of e.changedTouches){
+    if(t.identifier===lookId){
+      yaw-=(t.clientX-lastX)*0.004;
+      pitch-=(t.clientY-lastY)*0.004;
+      pitch=Math.max(-1.2,Math.min(1.2,pitch));
+      lastX=t.clientX; lastY=t.clientY;
+    }
+  }
+},{passive:false});
+
+document.body.addEventListener("touchend",e=>{
+  for(const t of e.changedTouches) if(t.identifier===lookId) lookId=null;
+});
+
+const raycaster=new THREE.Raycaster();
+function shoot(){
+  raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
+  const hits=raycaster.intersectObjects(targets);
+  if(hits.length){
+    const obj=hits[0].object;
+    scene.remove(obj);
+    targets.splice(targets.indexOf(obj),1);
+    document.getElementById("score").textContent=++score;
+    spawnTarget();
+  }
+}
+document.getElementById("fire").addEventListener("touchstart",e=>{shoot();e.preventDefault()},{passive:false});
+document.getElementById("fire").addEventListener("click",shoot);
+
+function animate(){
+  requestAnimationFrame(animate);
+
+  camera.rotation.order="YXZ";
+  camera.rotation.y=yaw;
+  camera.rotation.x=pitch;
+
+  const forward=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+  const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  camera.position.addScaledVector(forward,moveY*.35);
+  camera.position.addScaledVector(right,moveX*.35);
+  camera.position.y=2;
+
+  for(const t of targets){
+    t.position.y=2+Math.sin(Date.now()*.003+t.position.x)*.5;
+  }
+
+  renderer.render(scene,camera);
+}
+animate();
+
+addEventListener("resize",()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
